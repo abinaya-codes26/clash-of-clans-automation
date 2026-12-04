@@ -13,6 +13,15 @@ class WorkflowNode(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
 
 
+class WorkflowSafetySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    minimum_trophy_floor: int = Field(default=0, ge=0, le=10000, strict=True)
+    maximum_retry_attempts: int = Field(default=3, ge=0, le=10, strict=True)
+    disable_gem_spending: bool = Field(default=True, strict=True)
+    require_army_readiness: bool = Field(default=True, strict=True)
+
+
 class WorkflowConnection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -29,6 +38,7 @@ class WorkflowGraph(BaseModel):
     name: str = Field(default="Untitled workflow", min_length=1)
     nodes: list[WorkflowNode] = Field(default_factory=list)
     connections: list[WorkflowConnection] = Field(default_factory=list)
+    safety: WorkflowSafetySettings = Field(default_factory=WorkflowSafetySettings)
 
 
 class ValidationErrorDetail(BaseModel):

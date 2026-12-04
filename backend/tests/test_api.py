@@ -106,6 +106,128 @@ def test_cycle_is_rejected():
     assert "STOP_NODE_HAS_OUTPUT" in codes
 
 
+def test_official_wireframe_workflow_without_stop():
+    response = client.post("/api/workflows/validate", json={
+        "name": "Official nodes",
+        "nodes": [
+            {"id": "start-1", "type": "manual_start"},
+            {"id": "army-1", "type": "army_ready", "config": {"minimum_troops": 4}},
+            {"id": "deploy-1", "type": "deploy_army", "config": {"strategy": "loot"}},
+        ],
+        "connections": [
+            {"id": "link-1", "source": "start-1", "target": "army-1", "source_port": "out", "target_port": "in"},
+            {"id": "link-2", "source": "army-1", "target": "deploy-1", "source_port": "yes", "target_port": "in"},
+        ],
+    })
+
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+    assert response.json()["errors"] == []
+
+
+def test_legacy_stop_workflow_remains_valid():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [
+            {"id": "start-1", "type": "start"},
+            {"id": "deploy-1", "type": "deploy_troops", "config": {"strategy": "loot"}},
+            {"id": "stop-1", "type": "stop"},
+        ],
+        "connections": [
+            {"id": "link-1", "source": "start-1", "target": "deploy-1"},
+            {"id": "link-2", "source": "deploy-1", "target": "stop-1"},
+        ],
+    })
+
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+def test_disconnected_official_workflow_is_invalid():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [
+            {"id": "start-1", "type": "manual_start"},
+            {"id": "deploy-1", "type": "deploy_army", "config": {"strategy": "loot"}},
+            {"id": "delay-1", "type": "delay", "config": {"duration_seconds": 5}},
+        ],
+        "connections": [
+            {"id": "link-1", "source": "start-1", "target": "deploy-1"},
+        ],
+    })
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["valid"] is False
+    assert "DISCONNECTED_NODE" in {error["code"] for error in body["errors"]}
+
+
+def test_workflow_safety_defaults():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [
+            {"id": "start-1", "type": "manual_start"},
+            {"id": "stop-1", "type": "stop"},
+        ],
+        "connections": [
+            {"id": "link-1", "source": "start-1", "target": "stop-1"},
+        ],
+    })
+
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+def test_valid_workflow_safety_boundaries():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [
+            {"id": "start-1", "type": "manual_start"},
+            {"id": "stop-1", "type": "stop"},
+        ],
+        "connections": [
+            {"id": "link-1", "source": "start-1", "target": "stop-1"},
+        ],
+        "safety": {
+            "minimum_trophy_floor": 10000,
+            "maximum_retry_attempts": 10,
+            "disable_gem_spending": True,
+            "require_army_readiness": False,
+        },
+    })
+
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+def test_invalid_workflow_safety_limits():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [{"id": "start-1", "type": "manual_start"}],
+        "safety": {
+            "minimum_trophy_floor": 10001,
+            "maximum_retry_attempts": 11,
+        },
+    })
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["valid"] is False
+    assert all(error["code"] == "INVALID_SAFETY_CONFIG" for error in body["errors"])
+
+
+def test_invalid_workflow_safety_types():
+    response = client.post("/api/workflows/validate", json={
+        "nodes": [{"id": "start-1", "type": "manual_start"}],
+        "safety": {
+            "minimum_trophy_floor": "low",
+            "maximum_retry_attempts": "three",
+            "disable_gem_spending": "yes",
+            "require_army_readiness": 1,
+        },
+    })
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["valid"] is False
+    assert all(error["code"] == "INVALID_SAFETY_CONFIG" for error in body["errors"])
+
+
 def test_malformed_request_has_structured_error():
     response = client.post("/api/workflows/validate", json={"nodes": "not-a-list"})
 

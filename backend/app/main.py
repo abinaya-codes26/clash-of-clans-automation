@@ -20,8 +20,9 @@ async def request_validation_handler(request: Request, exc: RequestValidationErr
     errors = []
     for error in exc.errors():
         location = ".".join(str(part) for part in error["loc"] if part != "body")
+        is_safety_error = location == "safety" or location.startswith("safety.")
         errors.append({
-            "code": "INVALID_REQUEST",
+            "code": "INVALID_SAFETY_CONFIG" if is_safety_error else "INVALID_REQUEST",
             "message": error["msg"],
             "field": location or None,
         })

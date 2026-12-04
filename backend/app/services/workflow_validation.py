@@ -144,11 +144,6 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
             code="MULTIPLE_START_NODES", message="Workflow must contain exactly one start node.", field="nodes"
         ))
 
-    if not stop_nodes:
-        errors.append(ValidationErrorDetail(
-            code="STOP_NODE_MISSING", message="Workflow must contain at least one stop node.", field="nodes"
-        ))
-
     connection_ids: set[str] = set()
     duplicate_connection_ids: set[str] = set()
     adjacency: dict[str, list[str]] = defaultdict(list)
@@ -248,33 +243,93 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
             loop_connections = connections_by_port.get("loop", [])
             exit_connections = connections_by_port.get("exit", [])
 
-            for connection_id in loop_connections:
-                connection = next(
-                    (item for item in workflow.connections if item.id == connection_id),
+            loop_connection = None
+            if len(loop_connections) == 1:
+                loop_connection = next(
+                    (item for item in workflow.connections if item.id == loop_connections[0]),
                     None,
                 )
-                if connection is not None:
-                    target_node = nodes_by_id.get(connection.target)
-                    if target_node is None:
-                        continue
-                    if target_node.type in {"loop", "stop"}:
+
+            exit_connection = None
+            if len(exit_connections) == 1:
+                exit_connection = next(
+                    (item for item in workflow.connections if item.id == exit_connections[0]),
+                    None,
+                )
+
+            if loop_connection is not None:
+                target_node = nodes_by_id.get(loop_connection.target)
+                if target_node is None:
+                    pass
+                elif target_node.type in {"loop", "stop"}:
+                    errors.append(ValidationErrorDetail(
+                        code="INVALID_LOOP_TARGET",
+                        message=f"Loop node '{node.id}' LOOP branch cannot target Loop or Stop node '{loop_connection.target}'.",
+                        field="connections",
+                    ))
+                else:
+                    body_nodes: set[str] = set()
+                    queue = deque([loop_connection.target])
+                    while queue:
+                        body_node_id = queue.popleft()
+                        if body_node_id in body_nodes or body_node_id == node.id:
+                            continue
+                        body_nodes.add(body_node_id)
+
+                        for next_connection in workflow.connections:
+                            if next_connection.source != body_node_id:
+                                continue
+                            if next_connection.target == node.id:
+                                continue
+                            if next_connection.source_port == "exit" and next_connection.source == body_node_id:
+                                continue
+                            if next_connection.target in nodes_by_id:
+                                queue.append(next_connection.target)
+
+                    loop_return_connections = [
+                        item for item in workflow.connections
+                        if item.target == node.id
+                        and item.source in body_nodes
+                        and item.source != node.id
+                    ]
+
+                    if len(loop_return_connections) == 0:
                         errors.append(ValidationErrorDetail(
-                            code="INVALID_LOOP_TARGET",
-                            message=f"Loop node '{node.id}' loop branch cannot target Loop or Stop node '{connection.target}'.",
+                            code="MISSING_LOOP_RETURN",
+                            message=f"Loop node '{node.id}' LOOP branch requires a loop-body return connection back to '{node.id}'.",
+                            field="connections",
+                        ))
+                    elif len(loop_return_connections) > 1:
+                        errors.append(ValidationErrorDetail(
+                            code="DUPLICATE_LOOP_RETURN",
+                            message=f"Loop node '{node.id}' has more than one loop-body return connection.",
                             field="connections",
                         ))
 
-            for connection_id in exit_connections:
-                connection = next(
-                    (item for item in workflow.connections if item.id == connection_id),
-                    None,
-                )
-                if connection is not None and connection.target in nodes_by_id:
-                    target_node = nodes_by_id[connection.target]
-                    if target_node.type == "loop":
+            if exit_connection is not None:
+                target_node = nodes_by_id.get(exit_connection.target)
+                if exit_connection.target == node.id:
+                    errors.append(ValidationErrorDetail(
+                        code="INVALID_LOOP_TARGET",
+                        message=f"Loop node '{node.id}' EXIT branch cannot re-enter the same Loop node.",
+                        field="connections",
+                    ))
+                elif target_node is not None and loop_connection is not None:
+                    body_nodes = set()
+                    queue = deque([loop_connection.target])
+                    while queue:
+                        body_node_id = queue.popleft()
+                        if body_node_id in body_nodes or body_node_id == node.id:
+                            continue
+                        body_nodes.add(body_node_id)
+                        for next_connection in workflow.connections:
+                            if next_connection.source == body_node_id:
+                                if next_connection.target in nodes_by_id:
+                                    queue.append(next_connection.target)
+                    if exit_connection.target in body_nodes:
                         errors.append(ValidationErrorDetail(
                             code="INVALID_LOOP_TARGET",
-                            message=f"Loop node '{node.id}' exit branch cannot target another Loop node '{connection.target}'.",
+                            message=f"Loop node '{node.id}' EXIT branch cannot re-enter the loop body through '{exit_connection.target}'.",
                             field="connections",
                         ))
 
@@ -312,19 +367,49 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
     if len(node_ids) > 0:
         acyclic_adjacency = defaultdict(list)
         acyclic_indegree = {node_id: 0 for node_id in node_ids}
+        verified_loop_return_edges: set[tuple[str, str]] = set()
+
+        for loop_node in workflow.nodes:
+            if loop_node.type != "loop":
+                continue
+
+            loop_connections = branch_connections[loop_node.id].get("loop", [])
+            if len(loop_connections) != 1:
+                continue
+
+            loop_connection = next(
+                (item for item in workflow.connections if item.id == loop_connections[0]),
+                None,
+            )
+            if loop_connection is None:
+                continue
+
+            body_nodes: set[str] = set()
+            queue = deque([loop_connection.target])
+            while queue:
+                body_node_id = queue.popleft()
+                if body_node_id in body_nodes or body_node_id == loop_node.id:
+                    continue
+                body_nodes.add(body_node_id)
+                for next_connection in workflow.connections:
+                    if next_connection.source != body_node_id:
+                        continue
+                    if next_connection.target == loop_node.id:
+                        continue
+                    if next_connection.target in nodes_by_id:
+                        queue.append(next_connection.target)
+
+            for return_connection in workflow.connections:
+                if (
+                    return_connection.target == loop_node.id
+                    and return_connection.source in body_nodes
+                    and return_connection.source != loop_node.id
+                ):
+                    verified_loop_return_edges.add((return_connection.source, loop_node.id))
 
         for source_id, target_ids in adjacency.items():
-            source_node = nodes_by_id.get(source_id)
             for target_id in target_ids:
-                matching_loop_back = any(
-                    connection.source == source_id
-                    and connection.target == target_id
-                    and connection.source_port == "loop"
-                    and source_node is not None
-                    and source_node.type == "loop"
-                    for connection in workflow.connections
-                )
-                if not matching_loop_back:
+                if (source_id, target_id) not in verified_loop_return_edges:
                     acyclic_adjacency[source_id].append(target_id)
                     acyclic_indegree[target_id] += 1
 
