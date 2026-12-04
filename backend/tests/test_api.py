@@ -113,10 +113,12 @@ def test_official_wireframe_workflow_without_stop():
             {"id": "start-1", "type": "manual_start"},
             {"id": "army-1", "type": "army_ready", "config": {"minimum_troops": 4}},
             {"id": "deploy-1", "type": "deploy_army", "config": {"strategy": "loot"}},
+            {"id": "delay-1", "type": "delay", "config": {"duration_seconds": 5}},
         ],
         "connections": [
             {"id": "link-1", "source": "start-1", "target": "army-1", "source_port": "out", "target_port": "in"},
             {"id": "link-2", "source": "army-1", "target": "deploy-1", "source_port": "yes", "target_port": "in"},
+            {"id": "link-3", "source": "army-1", "target": "delay-1", "source_port": "no", "target_port": "in"},
         ],
     })
 

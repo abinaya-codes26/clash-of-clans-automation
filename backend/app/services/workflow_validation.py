@@ -83,6 +83,22 @@ def validate_node_config(
                 field=f"nodes.config.{field_name}",
             ))
 
+    if node_type == "search_match":
+        town_hall_min = config.get("town_hall_min")
+        town_hall_max = config.get("town_hall_max")
+        if (
+            isinstance(town_hall_min, int)
+            and not isinstance(town_hall_min, bool)
+            and isinstance(town_hall_max, int)
+            and not isinstance(town_hall_max, bool)
+            and town_hall_min > town_hall_max
+        ):
+            errors.append(ValidationErrorDetail(
+                code="INVALID_CONFIG_VALUE",
+                message=f"Search Match node '{node_id}' has town_hall_min greater than town_hall_max.",
+                field="nodes.config.town_hall_min",
+            ))
+
     return errors
 
 
@@ -193,7 +209,7 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
 
         if connection.source in node_ids:
             source_node = nodes_by_id[connection.source]
-            if source_node.type in {"condition", "loot_condition", "loop"}:
+            if source_node.type in {"army_ready", "condition", "loot_condition", "loop"}:
                 branch_connections[connection.source][connection.source_port or ""].append(connection.id)
 
         if connection.source == connection.target:
@@ -214,14 +230,14 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
             field="connections"
         ))
 
-    branch_node_types = {"condition", "loot_condition", "loop"}
+    branch_node_types = {"army_ready", "condition", "loot_condition", "loop"}
     for node in workflow.nodes:
         if node.type not in branch_node_types:
             continue
 
         connections_by_port = branch_connections[node.id]
         required_branches = (
-            ("yes", "no") if node.type in {"condition", "loot_condition"}
+            ("yes", "no") if node.type in {"army_ready", "condition", "loot_condition"}
             else ("loop", "exit")
         )
         for branch in required_branches:
@@ -335,7 +351,7 @@ def validate_workflow(workflow: WorkflowGraph) -> list[ValidationErrorDetail]:
 
         for port_name, branch_ids in connections_by_port.items():
             allowed_ports = (
-                {"yes", "no"} if node.type in {"condition", "loot_condition"}
+                {"yes", "no"} if node.type in {"army_ready", "condition", "loot_condition"}
                 else {"loop", "exit"}
             )
             if port_name not in allowed_ports:
