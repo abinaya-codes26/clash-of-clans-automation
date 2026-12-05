@@ -86,10 +86,13 @@ http://127.0.0.1:8000/docs
 | GET | `/health` | Returns the backend health status. |
 | GET | `/api/nodes` | Returns the workflow node catalog, node ports, categories, and configuration metadata. |
 | POST | `/api/workflows/validate` | Validates workflow JSON and returns the result plus structured errors. |
+| POST | `/api/executions/validate` | Validates the frontend builder request format and returns structured errors without creating an execution. |
 | POST | `/api/executions` | Starts a simulated workflow and persists its execution and step records. Accepts an optional `Idempotency-Key` header. |
 | GET | `/api/executions` | Lists recent executions; accepts optional `workflow_id` and `limit` query parameters. |
 | GET | `/api/executions/{execution_id}` | Returns durable execution state, step statuses, and the latest checkpoint. |
 | POST | `/api/executions/{execution_id}/resume` | Resumes an interrupted or failed execution from its first incomplete step. |
+
+`POST /api/executions/validate` accepts the same `workflow_id`, `name`, `nodes`, and `connections` shape as the frontend execution request. Nodes use frontend `kind` and `config` values; connections use `source_handle`. It returns `{"valid": true, "errors": []}` for valid requests or structured validation errors otherwise. This endpoint validates only and does not create, persist, schedule, or run an execution.
 
 Execution records are stored in `backend/db.sqlite3` by default. Set `RAIDFLOW_RECOVERY_DB` to use another persistent SQLite path. On startup, executions left in `running` state are marked `interrupted`; completed step records and the last checkpoint remain unchanged.
 

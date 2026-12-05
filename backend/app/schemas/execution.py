@@ -99,6 +99,27 @@ class ExecutionCreateRequest(BaseModel):
     )
 
 
+class ExecutionValidationNode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExecutionValidationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=200)
+    nodes: list[ExecutionValidationNode] = Field(min_length=1, max_length=500)
+    connections: list[ExecutionConnection] = Field(
+        default_factory=list,
+        max_length=2000,
+    )
+
+
 class ExecutionCheckpoint(BaseModel):
     step_id: str
     step_label: str

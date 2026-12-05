@@ -6,8 +6,11 @@ from app.schemas.execution import (
     ExecutionCreateRequest,
     ExecutionResponse,
     ExecutionSummaryResponse,
+    ExecutionValidationRequest,
 )
+from app.schemas.workflow import WorkflowValidationResponse
 from app.services.execution_manager import ExecutionManager
+from app.services.execution_validation import validate_execution_workflow
 
 router = APIRouter(prefix="/api/executions", tags=["executions"])
 
@@ -17,6 +20,14 @@ def _manager_for(request: Request) -> ExecutionManager:
     if not manager:
         raise HTTPException(status_code=503, detail="Execution storage is not ready.")
     return manager
+
+
+@router.post("/validate", response_model=WorkflowValidationResponse)
+def validate_execution_workflow_json(
+    workflow: ExecutionValidationRequest,
+) -> WorkflowValidationResponse:
+    errors = validate_execution_workflow(workflow)
+    return WorkflowValidationResponse(valid=len(errors) == 0, errors=errors)
 
 
 @router.post("", response_model=ExecutionResponse, status_code=202)
