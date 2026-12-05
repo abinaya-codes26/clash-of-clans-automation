@@ -27,9 +27,11 @@ import {
   ExecutionApiError,
   getExecution,
   startExecution,
+  validateExecution,
   type Execution as PersistedExecution,
   type ExecutionStepStatus,
   type StartExecutionRequest,
+  type WorkflowValidationError,
 } from '../services/executions'
 import './WorkflowBuilderPage.css'
 
@@ -362,6 +364,7 @@ function BuilderWorkspace() {
   const [saveMessage, setSaveMessage] = useState('All changes are local until saved')
   const [isRunning, setIsRunning] = useState(false)
   const [runProgress, setRunProgress] = useState(0)
+  const [validationErrors, setValidationErrors] = useState<WorkflowValidationError[]>([])
   const [currentStep, setCurrentStep] = useState('Ready to run')
   const [logs, setLogs] = useState<RunLog[]>([
     { id: 'initial-log', time: formatTime(), node: 'System', message: 'Workflow builder ready. This is a simulated run.', status: 'pending' },
@@ -575,10 +578,9 @@ function BuilderWorkspace() {
 
     const token = ++executionToken.current
     setIsRunning(true)
-    setRunProgress(0)
-    setCurrentStep('Submitting workflow to the recovery service')
-    setLogs([{ id: `run-${Date.now()}`, time: formatTime(), node: 'System', message: 'Creating a persistent simulated execution.', status: 'running' }])
-    setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, status: 'pending' } })))
+    setValidationErrors([])
+    setCurrentStep('Validating workflow before simulation')
+    setLogs([{ id: `validation-${Date.now()}`, time: formatTime(), node: 'System', message: 'Checking workflow configuration and connections.', status: 'running' }])
     const request: StartExecutionRequest = {
       workflow_id: workflowId,
       name: workflowName.trim() || 'My Raid Workflow',
@@ -596,9 +598,34 @@ function BuilderWorkspace() {
       })),
     }
 
-    const idempotencyKey = pendingRequestKey.current ?? createWorkflowId()
-    pendingRequestKey.current = idempotencyKey
     try {
+      const validation = await validateExecution(request)
+      if (executionToken.current !== token) return
+      if (!validation.valid) {
+        setValidationErrors(validation.errors)
+        setIsRunning(false)
+        setCurrentStep(validation.errors.length
+          ? `Workflow validation failed · ${validation.errors.length} issue${validation.errors.length === 1 ? '' : 's'}`
+          : 'Workflow validation failed without error details')
+        setLogs(validation.errors.length
+          ? validation.errors.map<RunLog>((error, index) => ({
+            id: `validation-${token}-${index}`,
+            time: formatTime(),
+            node: error.code,
+            message: error.field ? `${error.field}: ${error.message}` : error.message,
+            status: 'failed',
+          }))
+          : [{ id: `validation-${token}`, time: formatTime(), node: 'Validation', message: 'The service reported an invalid workflow without error details.', status: 'failed' }])
+        return
+      }
+
+      setRunProgress(0)
+      setCurrentStep('Submitting workflow to the recovery service')
+      setLogs([{ id: `run-${Date.now()}`, time: formatTime(), node: 'System', message: 'Creating a persistent simulated execution.', status: 'running' }])
+      setNodes((current) => current.map((node) => ({ ...node, data: { ...node.data, status: 'pending' } })))
+
+      const idempotencyKey = pendingRequestKey.current ?? createWorkflowId()
+      pendingRequestKey.current = idempotencyKey
       const execution = await startExecution(request, idempotencyKey)
       if (executionToken.current !== token) return
       pendingRequestKey.current = null
@@ -608,7 +635,7 @@ function BuilderWorkspace() {
       if (executionToken.current !== token) return
       const message = error instanceof Error ? error.message : 'Unknown recovery service error'
       setIsRunning(false)
-      setCurrentStep(`Execution unavailable · ${message}`)
+      setCurrentStep(`Validation or execution unavailable · ${message}`)
       appendLog('Recovery service', message, 'failed')
     }
   }, [appendLog, applyExecution, edges, nodes, pollExecution, setNodes, workflowId, workflowName])
@@ -618,7 +645,17 @@ function BuilderWorkspace() {
     event.dataTransfer.effectAllowed = 'copy'
   }, [])
 
-  const logStatusText = (status: ExecutionStatus) => status === 'completed' ? 'Done' : status === 'running' ? 'Running' : 'Pending'
+  const logStatusText = (status: ExecutionStatus) => status === 'completed'
+    ? 'Done'
+    : status === 'running'
+      ? 'Running'
+      : status === 'failed'
+        ? 'Failed'
+        : status === 'interrupted'
+          ? 'Interrupted'
+          : status === 'skipped'
+            ? 'Skipped'
+            : 'Pending'
 
   return (
     <section className="workflow-builder-page">
@@ -704,8 +741,12 @@ function BuilderWorkspace() {
               <div className="console-progress-label">{currentStep}<b>{runProgress}%</b></div>
             </div>
             <div className="console-progress"><span style={{ width: `${runProgress}%` }} /></div>
-            <div className="console-log-list" aria-live="polite">
-              {logs.slice(-5).map((log) => (
+            <div
+              className="console-log-list"
+              role={validationErrors.length > 0 ? 'alert' : undefined}
+              aria-live={validationErrors.length > 0 ? 'assertive' : 'polite'}
+            >
+              {(validationErrors.length > 0 ? logs : logs.slice(-5)).map((log) => (
                 <div className={`console-log console-log--${log.status}`} key={log.id}>
                   <time>{log.time}</time><span className="log-node">{log.node}</span><span className="log-message">{log.message}</span><span className="log-state">{logStatusText(log.status)}</span>
                 </div>

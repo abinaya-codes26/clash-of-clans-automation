@@ -74,6 +74,17 @@ export type StartExecutionRequest = {
   }[]
 }
 
+export type WorkflowValidationError = {
+  code: string
+  message: string
+  field: string | null
+}
+
+export type WorkflowValidationResponse = {
+  valid: boolean
+  errors: WorkflowValidationError[]
+}
+
 export class ExecutionApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message)
@@ -83,6 +94,21 @@ export class ExecutionApiError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isWorkflowValidationError(value: unknown): value is WorkflowValidationError {
+  return isRecord(value)
+    && typeof value.code === 'string'
+    && typeof value.message === 'string'
+    && 'field' in value
+    && (typeof value.field === 'string' || value.field === null)
+}
+
+function isWorkflowValidationResponse(value: unknown): value is WorkflowValidationResponse {
+  return isRecord(value)
+    && typeof value.valid === 'boolean'
+    && Array.isArray(value.errors)
+    && value.errors.every(isWorkflowValidationError)
 }
 
 function getErrorMessage(body: unknown): string | undefined {
@@ -95,7 +121,11 @@ function getErrorMessage(body: unknown): string | undefined {
   return undefined
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  acceptErrorResponse?: (body: unknown) => boolean,
+): Promise<T> {
   let response: Response
   try {
     response = await fetch(path, {
@@ -118,7 +148,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ExecutionApiError('The recovery service returned an unreadable response.', response.status)
   }
 
-  if (!response.ok) {
+  if (!response.ok && !acceptErrorResponse?.(body)) {
     throw new ExecutionApiError(
       getErrorMessage(body) ?? `The recovery service returned HTTP ${response.status}.`,
       response.status,
@@ -134,6 +164,21 @@ export function startExecution(workflow: StartExecutionRequest, idempotencyKey: 
     headers: { 'Idempotency-Key': idempotencyKey },
     body: JSON.stringify(workflow),
   })
+}
+
+export async function validateExecution(
+  workflow: StartExecutionRequest,
+): Promise<WorkflowValidationResponse> {
+  const response = await requestJson<unknown>('/api/executions/validate', {
+    method: 'POST',
+    body: JSON.stringify(workflow),
+  }, (body) => isWorkflowValidationResponse(body) && !body.valid)
+
+  if (!isWorkflowValidationResponse(response)) {
+    throw new ExecutionApiError('The validation service returned an invalid response.', 200)
+  }
+
+  return response
 }
 
 export function listExecutions(limit = 50): Promise<ExecutionSummary[]> {
