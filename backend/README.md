@@ -1,14 +1,15 @@
 # Visual Workflow Builder Backend
 
-This directory contains the Python and FastAPI backend for Feature 1: Visual Workflow Builder.
+This directory contains the Python and FastAPI backend for the Visual Workflow Builder and State Memory & Recovery.
 
-The backend provides node catalog information and validates workflow JSON without executing workflows or storing data.
+The backend validates workflow JSON and runs the builder's side-effect-free simulation with durable SQLite checkpoints. It does not control Clash of Clans.
 
 ## Technology
 
 - Python
 - FastAPI
 - Pydantic
+- SQLite (Python standard library)
 - Uvicorn
 - HTTPX and pytest for tests
 
@@ -19,16 +20,21 @@ backend/
 ├── app/
 │   ├── api/
 │   │   ├── node_routes.py
+│   │   ├── execution_routes.py
 │   │   └── workflow_routes.py
 │   ├── schemas/
 │   │   ├── nodes.py
+│   │   ├── execution.py
 │   │   └── workflow.py
 │   ├── services/
 │   │   ├── node_catalog.py
+│   │   ├── execution_manager.py
+│   │   ├── execution_store.py
 │   │   └── workflow_validation.py
 │   └── main.py
 ├── tests/
 │   ├── test_api.py
+│   ├── test_execution_recovery.py
 │   └── test_validation.py
 ├── requirements.txt
 └── README.md
@@ -80,6 +86,16 @@ http://127.0.0.1:8000/docs
 | GET | `/health` | Returns the backend health status. |
 | GET | `/api/nodes` | Returns the workflow node catalog, node ports, categories, and configuration metadata. |
 | POST | `/api/workflows/validate` | Validates workflow JSON and returns the result plus structured errors. |
+| POST | `/api/executions` | Starts a simulated workflow and persists its execution and step records. Accepts an optional `Idempotency-Key` header. |
+| GET | `/api/executions` | Lists recent executions; accepts optional `workflow_id` and `limit` query parameters. |
+| GET | `/api/executions/{execution_id}` | Returns durable execution state, step statuses, and the latest checkpoint. |
+| POST | `/api/executions/{execution_id}/resume` | Resumes an interrupted or failed execution from its first incomplete step. |
+
+Execution records are stored in `backend/db.sqlite3` by default. Set `RAIDFLOW_RECOVERY_DB` to use another persistent SQLite path. On startup, executions left in `running` state are marked `interrupted`; completed step records and the last checkpoint remain unchanged.
+
+The Vite development server proxies `/api` to `http://127.0.0.1:8000`. Start the backend and frontend servers in separate terminals.
+
+Resume is safe for the current simulated nodes: they have no game or external side effects. If external actions are added later, their executor must verify external state or use an idempotency/reconciliation strategy before retrying an interrupted action.
 
 ## Example Workflow Validation Request
 
@@ -230,6 +246,5 @@ python -m pytest tests/test_validation.py -v
 
 ## Current Limitations
 
-- No PostgreSQL, SQLite, Redis, or other database integration is implemented.
 - No Clash of Clans game automation is implemented.
-- The backend defines and validates workflows but does not execute raid actions or recover game state.
+- Execution nodes are simulations; recovery applies to the persisted workflow simulation state, not live game state.

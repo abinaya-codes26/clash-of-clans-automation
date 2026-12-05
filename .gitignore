@@ -211,6 +211,11 @@ tempCodeRunnerFile.py
 # Ruff stuff:
 .ruff_cache/
 
+# Node.js / Vite
+node_modules/
+dist/
+*.tsbuildinfo
+
 # PyPI configuration file
 .pypirc
 
