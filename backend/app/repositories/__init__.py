@@ -1,0 +1,1 @@
+"""Backend-facing repository contracts."""
