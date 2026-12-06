@@ -47,24 +47,40 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 
+      - name: Build Vercel production output
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
       - name: Deploy to Vercel
         id: deploy
         shell: bash
         run: |
-          DEPLOY_OUTPUT=$(vercel deploy --prebuilt --prod --token="${{ secrets.VERCEL_TOKEN }}" 2>&1)
+          set +e
+          DEPLOY_OUTPUT=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN" 2>&1)
+          DEPLOY_STATUS=$?
+          set -e
+
           echo "$DEPLOY_OUTPUT"
 
-          DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[^[:space:]]+' | tail -n 1 | sed 's/[),]$//')
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then
+            exit "$DEPLOY_STATUS"
+          fi
+
+          DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[a-zA-Z0-9.-]+\.vercel\.app' | tail -n 1)
 
           if [ -z "$DEPLOY_URL" ]; then
-            echo "Deployment URL could not be extracted."
+            echo "Could not extract deployment URL."
             exit 1
           fi
 
           echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
-
           echo "### Frontend Deployment Successful" >> "$GITHUB_STEP_SUMMARY"
           echo "Website: $DEPLOY_URL" >> "$GITHUB_STEP_SUMMARY"
         env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
+          
